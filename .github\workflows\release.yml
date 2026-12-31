@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Cài thư viện
+        run: pip install -r requirements.txt
+
+      - name: Kiểm tra ứng dụng
+        run: |
+          python -c "
+          from app import app
+          c = app.test_client()
+          assert c.get('/').status_code == 200
+          assert c.post('/api/demo', json={}).status_code == 200
+          assert len(c.post('/api/search', json={'id': 'XE01', 'start': 9}).get_json()) == 6
+          "
+
+      - name: Đóng gói mã nguồn
+        run: zip -r carnet.zip app.py network.py templates requirements.txt README.md
+
+      - name: Tạo GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: carnet.zip
+          generate_release_notes: true
