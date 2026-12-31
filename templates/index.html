@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản lý ô tô kết nối mạng</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#eef1f5;color:#17202e}
+main{max-width:980px;margin:auto;padding:16px}
+section{background:#fff;border-radius:10px;padding:14px;margin-bottom:14px;overflow-x:auto}
+.nodes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.node{border:2px solid #2563eb;border-radius:8px;padding:8px;min-height:70px}
+.car{background:#2563eb;color:#fff;border-radius:5px;padding:2px 6px;margin-top:4px;display:inline-block}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}
+button,select,input{font:inherit;padding:6px 10px;margin:2px}
+.bar{height:10px;background:#2563eb;border-radius:4px}
+</style></head><body data-nodes="{{ nodes|tojson|forceescape }}"><main>
+<h1>Quản lý ô tô kết nối mạng</h1>
+<section><svg id="map" viewBox="0 0 600 600" style="display:block;width:100%;max-width:600px;margin:auto"></svg></section>
+<section>
+ Xe <select id="car"></select> đến nút <select id="to">{% for n in nodes %}<option>{{n}}</option>{% endfor %}</select>
+ <button onclick="act('move',{id:car.value,node:to.value})">Di chuyển</button>
+ <button onclick="act('remove',{id:car.value})">Xóa xe</button><br>
+ <input id="newid" placeholder="Mã xe mới">
+ <button onclick="act('add',{id:newid.value,node:to.value})">Thêm vào nút đã chọn</button>
+ <button onclick="demo()">Demo XE01: 3→9→17→25</button>
+ <button onclick="act('reset')">Đặt lại</button>
+ <table id="list"></table>
+</section>
+<section>
+ Tìm xe đã chọn, hỏi từ nút <select id="start">{% for n in nodes %}<option>{{n}}</option>{% endfor %}</select>
+ | Nhóm multicast: {% for n in nodes %}<label><input type="checkbox" class="g" value="{{n}}">{{n}}</label>{% endfor %}
+ <button onclick="search()">Tìm kiếm</button>
+ <table id="result"></table>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(url,body){
+  const r=await fetch(url,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json(); if(!r.ok){alert(d.error);throw d.error} return d;
+}
+const NODE_IDS=JSON.parse(document.body.dataset.nodes), ANG={}, pos={};
+NODE_IDS.forEach((n,i)=>ANG[n]=-90+i*360/NODE_IDS.length);
+const xy=(a,r)=>[300+r*Math.cos(a*Math.PI/180),300+r*Math.sin(a*Math.PI/180)];
+const COLORS=['#ef4444','#f59e0b','#10b981','#8b5cf6','#ec4899','#06b6d4'];
+$('map').innerHTML=`<circle cx="300" cy="300" r="170" fill="none" stroke="#475569" stroke-width="64"/>
+<circle cx="300" cy="300" r="170" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="14 14">
+<animate attributeName="stroke-dashoffset" from="28" to="0" dur="0.8s" repeatCount="indefinite"/></circle>
+<circle cx="300" cy="300" r="120" fill="#86c77a"/><text x="300" y="325" font-size="70" text-anchor="middle">🌳⛲🌳</text>`+
+NODE_IDS.map(n=>{const [x,y]=xy(ANG[n],253);return `<text x="${x}" y="${y}" font-size="46" text-anchor="middle">🏠</text><text x="${x}" y="${y+22}" font-weight="bold" text-anchor="middle">Nút ${n}</text>`}).join('')+'<g id="cars"></g>';
+function sync(cars){
+  for(const id in pos) if(!cars.some(c=>c.id===id)){pos[id].el.remove();delete pos[id]}
+  cars.forEach((c,i)=>{
+    let p=pos[c.id];
+    if(!p){
+      const el=document.createElementNS('http://www.w3.org/2000/svg','g');
+      el.innerHTML=`<g class="body"><rect x="-20" y="-11" width="40" height="22" rx="8" fill="${COLORS[i%6]}"/><rect x="2" y="-8" width="9" height="16" rx="3" fill="#dbeafe"/><circle cx="19" cy="-6" r="2.5" fill="#fde047"/><circle cx="19" cy="6" r="2.5" fill="#fde047"/></g><text y="4" x="-6" font-size="11" font-weight="bold" fill="#fff" text-anchor="middle">${esc(c.id)}</text>`;
+      $('cars').appendChild(el);
+      p=pos[c.id]={el,a:ANG[c.node],to:ANG[c.node]};
+    }
+    p.slot=cars.filter((o,j)=>j<i&&o.node===c.node).length;
+    const now=((p.to%360)+360)%360, want=(ANG[c.node]+360)%360;
+    p.to+=(want-now+360)%360;   // luôn chạy một chiều quanh vòng xuyến
+  });
+}
+let last=0;
+function frame(t){
+  const dt=Math.min(t-last,50); last=t;
+  for(const p of Object.values(pos)){
+    p.a=Math.min(p.to,p.a+dt*0.08);
+    const moving=p.a<p.to;
+    // đang chạy thì theo làn giữa, tới nơi thì đỗ lệch nhau cạnh nhà
+    const a=moving?p.a:p.a+[0,13,-13,26,-26,39][p.slot%6], r=moving?170:185-(p.slot%2)*30;
+    const [x,y]=xy(a,r);
+    p.el.setAttribute('transform',`translate(${x},${y})`);
+    p.el.firstChild.setAttribute('transform',`rotate(${a+90})`);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+function draw(cars){
+  const keep=$('car').value;
+  sync(cars);
+  $('car').innerHTML=cars.map(c=>`<option>${esc(c.id)}</option>`).join('');
+  if(cars.some(c=>c.id===keep)) $('car').value=keep;
+  $('list').innerHTML='<tr><th>Xe</th><th>Địa chỉ</th><th>Nút gốc</th><th>Khóa → nút</th><th>Lộ trình</th></tr>'+
+    cars.map(c=>`<tr><td>${esc(c.id)}</td><td>${c.address}</td><td>${c.home}</td><td>${c.key} → ${c.owner}</td><td>${c.path.join(' → ')}</td></tr>`).join('');
+  $('result').innerHTML='';
+}
+async function act(a,body={}){draw(await api('/api/'+a,body))}
+async function demo(){
+  await act('reset');
+  for(const n of [9,17,25]){await act('move',{id:'XE01',node:n});await new Promise(r=>setTimeout(r,1600))}
+}
+async function search(){
+  const res=await api('/api/search',{id:$('car').value,start:$('start').value,group:[...document.querySelectorAll('.g:checked')].map(x=>x.value)});
+  $('result').innerHTML='<tr><th>Phương pháp</th><th>Quá trình tìm</th><th>Số nút liên hệ</th></tr>'+
+    res.map(r=>`<tr><td><b>${r.method}</b><br>${r.address}</td><td>${r.steps.map(esc).join('<br>')}</td><td>${r.count} (${r.contacted.join(', ')})<div class="bar" style="width:${r.count*20}px"></div></td></tr>`).join('');
+}
+api('/api/cars').then(draw);
+</script></body></html>
